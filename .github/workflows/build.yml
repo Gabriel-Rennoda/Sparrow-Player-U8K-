@@ -26,7 +26,7 @@ jobs:
           unzip -q -o "$best"
           grep -E "versionCode|versionName" SparrowPlayer/app/build.gradle.kts
           ls SparrowPlayer/app/src/main/java/com/sparrow/player/ui/epg/
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
