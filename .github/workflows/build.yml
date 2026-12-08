@@ -26,6 +26,13 @@ jobs:
           unzip -q -o "$best"
           grep -E "versionCode|versionName" SparrowPlayer/app/build.gradle.kts
           ls SparrowPlayer/app/src/main/java/com/sparrow/player/ui/epg/
+      - name: Fetch the FFmpeg audio decoder if it was built (workflow "Build FFmpeg audio decoder"); no AAR = the app builds without it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p SparrowPlayer/app/libs
+          gh release download ffmpeg-aar --pattern 'media3-decoder-ffmpeg-1.10.1.aar' --dir SparrowPlayer/app/libs || echo "No FFmpeg AAR yet: building without it"
+          ls -l SparrowPlayer/app/libs
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
