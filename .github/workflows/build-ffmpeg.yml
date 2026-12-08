@@ -1,0 +1,65 @@
+name: Build FFmpeg audio decoder
+# Run this by hand (Actions -> Build FFmpeg audio decoder -> Run workflow). It builds Media3's FFmpeg audio extension for the SAME
+# Media3 version the app uses (1.10.1) and publishes it as the release "ffmpeg-aar". build.yml then picks it up for every APK build.
+# If this workflow fails the normal APK build is NOT affected (the app just has no software audio decoder).
+on:
+  workflow_dispatch:
+    inputs:
+      media3_tag:
+        description: "Media3 tag (must equal val media3 in app/build.gradle.kts)"
+        default: "1.10.1"
+      ffmpeg_branch:
+        description: "FFmpeg branch (Media3's README names the one it was tested with; the log prints that README section)"
+        default: "release/6.0"
+      ndk_major:
+        description: "Preferred NDK major version on the runner (falls back to the runner's newest)"
+        default: "27"
+permissions:
+  contents: write
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Get Media3 source at the tag and FFmpeg source
+        run: |
+          git clone --depth 1 --branch "${{ inputs.media3_tag }}" https://github.com/androidx/media.git media
+          git clone --depth 1 --branch "${{ inputs.ffmpeg_branch }}" https://git.ffmpeg.org/ffmpeg.git ffmpeg-src
+          echo "FFMPEG_COMMIT=$(git -C ffmpeg-src rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "=== Media3 README section on FFmpeg (read this if a later step fails) ==="
+          sed -n '1,200p' media/libraries/decoder_ffmpeg/README.md || true
+          ls media/libraries/decoder_ffmpeg/src/main/jni
+      - name: Pick the NDK
+        run: |
+          NDK=$(ls -d "$ANDROID_SDK_ROOT"/ndk/${{ inputs.ndk_major }}.* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$NDK" ]; then NDK="$ANDROID_NDK_LATEST_HOME"; fi
+          test -d "$NDK"
+          echo "USING NDK $NDK"
+          echo "NDK_PATH=$NDK" >> "$GITHUB_ENV"
+      - name: Build the FFmpeg decoders (AC-3, E-AC-3, TrueHD, DTS, MP2, MP3, AAC; LGPL, no GPL options) for 4 CPU types
+        run: |
+          MOD="$GITHUB_WORKSPACE/media/libraries/decoder_ffmpeg/src/main"
+          cd "$MOD/jni"
+          ln -s "$GITHUB_WORKSPACE/ffmpeg-src" ffmpeg
+          ./build_ffmpeg.sh "$MOD" "$NDK_PATH" linux-x86_64 21 ac3 eac3 mlp truehd dca mp2 mp3 aac
+      - name: Build the AAR
+        working-directory: media
+        run: |
+          ./gradlew :lib-decoder-ffmpeg:assembleRelease --no-daemon
+          find . -name "*.aar" -path "*decoder_ffmpeg*" -print
+      - name: Publish the AAR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AAR=$(find media -name "*.aar" -path "*decoder_ffmpeg*" | grep -i release | head -1)
+          test -n "$AAR"
+          cp "$AAR" media3-decoder-ffmpeg-${{ inputs.media3_tag }}.aar
+          unzip -l media3-decoder-ffmpeg-${{ inputs.media3_tag }}.aar | grep -E "\.so|classes.jar"
+          gh release delete ffmpeg-aar -y --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create ffmpeg-aar media3-decoder-ffmpeg-${{ inputs.media3_tag }}.aar --repo "$GITHUB_REPOSITORY" \
+            --title "FFmpeg audio decoder for Media3 ${{ inputs.media3_tag }}" \
+            --notes "Built from androidx/media tag ${{ inputs.media3_tag }} and FFmpeg ${{ inputs.ffmpeg_branch }} (commit ${FFMPEG_COMMIT}). FFmpeg is licensed LGPL v2.1 or later (built WITHOUT --enable-gpl). Decoders: ac3 eac3 mlp truehd dca mp2 mp3 aac. Sources: https://github.com/androidx/media (libraries/decoder_ffmpeg) and https://git.ffmpeg.org/ffmpeg.git. This workflow file is the complete build recipe."
